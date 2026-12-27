@@ -693,6 +693,11 @@ textarea{width:100%;min-height:90px;font:12px monospace}
 .pop a{color:var(--acc)}
 
 .leaflet-control-layers-toggle{background-image:none!important;width:auto!important;padding:0 12px;line-height:44px;font-weight:600;color:#14213d;text-decoration:none}.leaflet-control-layers-toggle::after{content:'Layers'}
+
+.leaflet-interactive:focus{outline:none}
+#drawbar{position:absolute;z-index:1000;left:50%;transform:translateX(-50%);bottom:28px;display:none;gap:8px;align-items:center;background:#fff;padding:8px 10px;border-radius:12px;box-shadow:0 2px 12px #0004;font-size:14px;white-space:nowrap}
+#drawbar button{font-size:15px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:#fff}
+#drawbar .pri{background:var(--acc);color:#fff;border-color:var(--acc)}
 #status{font-size:13px;color:var(--mute);min-height:18px}
 </style>
 </head>
@@ -808,10 +813,10 @@ const talukLayer=L.geoJSON(GEO.taluks,{style:{color:'#6d28d9',weight:2.5,fillCol
   const towns=TOWNS.filter(t=>pip(t.ll,f.geometry)).map(t=>t.name);
   const pages=INF.filter(p=>towns.includes(p.area));
   l.bindTooltip(esc(f.properties.n)+' taluk',{direction:'center',className:'lbl',sticky:false});
-  l.on('click',e=>{if(mode){handle(e.latlng);return}L.popup({maxWidth:300}).setLatLng(e.latlng).setContent(`<div class="pop"><b>${esc(f.properties.n)} taluk</b> <small>(${esc(f.properties.d)} district)</small><br>Towns with pages: ${esc(towns.join(', ')||'none yet')}<br>${pages.length} pages · ${fmt(pages.reduce((s,p)=>s+p.f,0))} followers<ul style="padding-left:18px;margin:6px 0">${pagesHtml(pages)}</ul></div>`).openOn(map)});
+  l.on('click',e=>{if(mode)return;L.popup({maxWidth:300}).setLatLng(e.latlng).setContent(`<div class="pop"><b>${esc(f.properties.n)} taluk</b> <small>(${esc(f.properties.d)} district)</small><br>Towns with pages: ${esc(towns.join(', ')||'none yet')}<br>${pages.length} pages · ${fmt(pages.reduce((s,p)=>s+p.f,0))} followers<ul style="padding-left:18px;margin:6px 0">${pagesHtml(pages)}</ul></div>`).openOn(map)});
 }});
 const acLayer=L.geoJSON(GEO.acs,{style:{color:'#ea580c',weight:2,dashArray:'6 6',fill:false},onEachFeature:(f,l)=>l.bindTooltip('AC '+f.properties.no+' · '+esc(f.properties.n),{sticky:true})});
-const villageLayer=L.geoJSON(GEO.villages,{style:f=>({color:/TP/.test(f.properties.n)?'#0f766e':'#64748b',weight:/TP/.test(f.properties.n)?2:1,fillOpacity:/TP/.test(f.properties.n)?.08:0}),onEachFeature:(f,l)=>{l.bindTooltip(esc(f.properties.n),{sticky:true});l.on('click',e=>{if(mode)handle(e.latlng)})}});
+const villageLayer=L.geoJSON(GEO.villages,{style:f=>({color:/TP/.test(f.properties.n)?'#0f766e':'#64748b',weight:/TP/.test(f.properties.n)?2:1,fillOpacity:/TP/.test(f.properties.n)?.08:0}),onEachFeature:(f,l)=>{l.bindTooltip(esc(f.properties.n),{sticky:true});0}});
 function tables(){
   $('wardTbl').tBodies[0].innerHTML=Object.keys(D.wards).map(k=>{const w=D.wards[k];return `<tr><td>${esc(k)}</td><td class="n">${fmt(w.t)}</td><td class="n">${fmt(w.f)}</td><td class="n">${fmt(w.y)}</td><td class="n">${fmt(w.o)}</td><td>${saved.wards[k]?'Yes':''}</td></tr>`}).join('');
   $('boothTbl').tBodies[0].innerHTML=Object.keys(D.booths).map(k=>{const b=D.booths[k];return `<tr><td>${esc(k)}</td><td class="n">${fmt(b.t)}</td><td class="n">${fmt(b.f)}</td><td class="n">${fmt(b.y)}</td><td class="n">${fmt(b.o)}</td><td>${saved.booths[k]?'Yes':''}</td></tr>`}).join('');
@@ -822,8 +827,14 @@ $('wardSel').onchange=showWB;showWB();
 $('boothSel').innerHTML=Object.keys(D.booths).map(k=>`<option>${esc(k)}</option>`).join('');
 
 let mode=null, pts=[], temp=null;
+const bar=document.createElement('div');bar.id='drawbar';bar.innerHTML='<span id="barTxt"></span><button id="bUndo">Undo</button><button id="bFin" class="pri">Finish</button><button id="bCan">Cancel</button>';
+map.getContainer().appendChild(bar);L.DomEvent.disableClickPropagation(bar);
 function setMode(m){
+  if(m&&map.getZoom()<14){$('vTown').click()}
+  if(m&&innerWidth<=760)scrollTo({top:0,behavior:'smooth'});
   mode=m;pts=[];if(temp){map.removeLayer(temp);temp=null}
+  bar.style.display=m?'flex':'none';$('bUndo').style.display=$('bFin').style.display=m==='ward'?'':'none';
+  $('barTxt').textContent=m==='ward'?'Ward '+$('wardSel').value+': tap the border':m==='booth'?'Booth '+$('boothSel').value+': tap the building':'';
   $('finBtn').disabled=m!=='ward';$('undoPt').disabled=m!=='ward';
   $('drawBtn').textContent=m==='ward'?'Cancel':'Start drawing';
   $('boothBtn').textContent=m==='booth'?'Cancel':'Tap map to place';
@@ -833,18 +844,19 @@ function setMode(m){
 function redrawTemp(){if(temp)map.removeLayer(temp);temp=pts.length?L.polyline(pts.concat(pts.length>2?[pts[0]]:[]),{color:'#dc2626',dashArray:'5 5'}).addTo(map):null}
 function handle(latlng){
   const ll=[+latlng.lat.toFixed(6),+latlng.lng.toFixed(6)];
-  if(mode==='ward'){pts.push(ll);redrawTemp();status(pts.length+' points. Press Finish when done.')}
+  if(mode==='ward'){pts.push(ll);redrawTemp();status(pts.length+' points. Press Finish when done.');$('barTxt').textContent='Ward '+$('wardSel').value+': '+pts.length+' points'}
   else if(mode==='booth'){const k=$('boothSel').value;saved.booths[k]=ll;save();drawBooths();tables();setMode(null);status('Booth '+k+' placed.')}
 }
 map.on('click',e=>handle(e.latlng));
 $('drawBtn').onclick=()=>setMode(mode==='ward'?null:'ward');
-$('undoPt').onclick=()=>{pts.pop();redrawTemp()};
+$('undoPt').onclick=()=>{pts.pop();redrawTemp();$('barTxt').textContent='Ward '+$('wardSel').value+': '+pts.length+' points'};
+$('bUndo').onclick=()=>$('undoPt').click();$('bFin').onclick=()=>$('finBtn').click();$('bCan').onclick=()=>{setMode(null);status('Cancelled.')};
 $('finBtn').onclick=()=>{if(pts.length<3){status('Need at least 3 points.');return}const k=$('wardSel').value;saved.wards[k]=pts.slice();save();setMode(null);drawWards();tables();status('Ward '+k+' saved.')};
-$('delWard').onclick=()=>{const k=$('wardSel').value;if(saved.wards[k]){delete saved.wards[k];save();drawWards();tables();status('Ward '+k+' removed.')}};
+$('delWard').onclick=()=>{const k=$('wardSel').value;if(saved.wards[k]){delete saved.wards[k];save();drawWards();tables();status('Ward '+k+' removed.')}else status('Ward '+k+' is not drawn yet, so there is nothing to delete.')};
 $('boothBtn').onclick=()=>setMode(mode==='booth'?null:'booth');
-$('delBooth').onclick=()=>{const k=$('boothSel').value;if(saved.booths[k]){delete saved.booths[k];save();drawBooths();tables();status('Booth '+k+' pin removed.')}};
+$('delBooth').onclick=()=>{const k=$('boothSel').value;if(saved.booths[k]){delete saved.booths[k];save();drawBooths();tables();status('Booth '+k+' pin removed.')}else status('Booth '+k+' has no pin yet.')};
 $('copyBtn').onclick=async()=>{const t=JSON.stringify(saved);$('io').value=t;try{await navigator.clipboard.writeText(t);status('Copied. Paste it in the team group.')}catch(e){$('io').select();status('Select the text above and copy it.')}};
-$('loadBtn').onclick=()=>{try{const s=JSON.parse($('io').value);if(!s.wards||!s.booths)throw 0;saved=s;save();drawWards();drawBooths();tables();status('Drawing loaded.')}catch(e){status('That text is not a saved drawing.')}};
+$('loadBtn').onclick=()=>{if(!$('io').value.trim()){status('Paste a copied drawing in the box first.');return}try{const s=JSON.parse($('io').value);if(!s.wards||!s.booths)throw 0;saved=s;save();drawWards();drawBooths();tables();status('Drawing loaded.')}catch(e){status('That text is not a saved drawing.')}};
 
 L.control.layers(null,{'Taluk borders':talukLayer,'Assembly constituencies':acLayer,'Villages & town panchayats (Gangavalli taluk)':villageLayer,'Towns & influencer pages':infLayer,'Drawn wards':wardLayer,'Booth pins':boothLayer},{collapsed:true}).addTo(map);
 $('vTown').onclick=()=>{map.setView(CENTER,14);villageLayer.addTo(map);infLayer.addTo(map);map.removeLayer(talukLayer);$('vTown').classList.add('on');$('vArea').classList.remove('on')};
